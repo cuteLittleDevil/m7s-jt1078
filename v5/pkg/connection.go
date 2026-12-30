@@ -203,6 +203,21 @@ func (c *connection) getVideoWriter() (*m7s.PublishVideoWriter[*format.AnnexB], 
 	return c.videoWriter, nil
 }
 
+// videoCodecCtxForPT returns the AnnexB codec context for a JT1078 video payload type.
+// m7s v5.1.6 only auto-detects H.264 when ICodecCtx is nil; H.265 needs an explicit empty H265Ctx.
+func videoCodecCtxForPT(pt jt1078.PTType, current codec.ICodecCtx) codec.ICodecCtx {
+	if pt == jt1078.PTH265 {
+		if _, ok := current.(*codec.H265Ctx); ok {
+			return current
+		}
+		return &codec.H265Ctx{}
+	}
+	if _, ok := current.(*codec.H264Ctx); ok {
+		return current
+	}
+	return &codec.H264Ctx{}
+}
+
 func (c *connection) handle(packet *jt1078.Packet) error {
 	data := packet.Body
 
@@ -231,6 +246,8 @@ func (c *connection) handle(packet *jt1078.Packet) error {
 		}
 		frame := writer.VideoFrame
 		frame.Timestamp = c.timestampFunc(packet)
+		// Ensure ICodecCtx matches PT so H.265 is not skipped by AnnexB.Demux (issue #11).
+		frame.ICodecCtx = videoCodecCtxForPT(pt, frame.ICodecCtx)
 		// Push raw AnnexB data — do NOT use GetNalus()/PushOne() as that sets
 		// HasRaw()=true and skips Demux(), which is needed to split NALUs and
 		// detect SPS/PPS/IDR for GOP tracking.
